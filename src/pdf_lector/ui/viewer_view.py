@@ -589,6 +589,7 @@ class PdfTabPage(QWidget):
             c.zoom_delta_requested.connect(lambda d: self.set_zoom(self.zoom + (d * max(1.0, self.zoom * 0.55))))
             c.pan_delta_requested.connect(self._pan_scroll_by)
             c.link_page_requested.connect(self.set_page)
+            c.selection_started.connect(self._on_canvas_selection_started)
             self._page_canvases.append(c)
 
         self._place_page_canvases()
@@ -612,6 +613,21 @@ class PdfTabPage(QWidget):
             for idx, c in enumerate(self._page_canvases):
                 c.setVisible(True)
                 self.page_host_layout.addWidget(c, idx, 0, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+
+    def _on_canvas_selection_started(self, active_page_index: int) -> None:
+        for idx, c in enumerate(self._page_canvases):
+            if idx != active_page_index and (c._selected_text or c._selection_quads_pdf):
+                c.clear_selection()
+
+    def copy_selected_text(self) -> str:
+        if 0 <= self.current_page < len(self._page_canvases):
+            cur = self._page_canvases[self.current_page]
+            if cur.selected_text():
+                return cur.copy_selected_text()
+        for c in self._page_canvases:
+            if c.selected_text():
+                return c.copy_selected_text()
+        return ""
 
     def _on_canvas_tool_mode_changed(self, active_mode: str) -> None:
         self._sync_tool_buttons(active_mode)
@@ -1859,6 +1875,7 @@ class ViewerView(QWidget):
             ("Ctrl+2", self._fit_page),
             ("Ctrl+3", self._fit_height),
             ("Ctrl+R", self._rotate_page),
+            ("Ctrl+C", self.copy_current_selection),
             ("Ctrl+Z", self._undo_current),
             ("Ctrl+Shift+N", self.toggle_notes_visible),
             ("PgDown", lambda: self._step_page(1)),
@@ -2495,6 +2512,19 @@ class ViewerView(QWidget):
         tab = self._current_tab()
         if isinstance(tab, PdfTabPage) and tab.session.page_count > 0:
             tab.set_page(tab.session.page_count - 1)
+
+    def copy_current_selection(self) -> str:
+        from PySide6.QtWidgets import QApplication, QPlainTextEdit, QTextBrowser, QTextEdit
+
+        focus_w = QApplication.focusWidget()
+        if isinstance(focus_w, (QLineEdit, QTextEdit, QPlainTextEdit, QTextBrowser)):
+            focus_w.copy()
+            cb = QApplication.clipboard()
+            return cb.text() if cb is not None else ""
+        tab = self._current_tab()
+        if isinstance(tab, PdfTabPage):
+            return tab.copy_selected_text()
+        return ""
 
     def _undo_current(self) -> None:
         tab = self._current_tab()

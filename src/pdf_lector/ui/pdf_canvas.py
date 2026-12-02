@@ -244,6 +244,7 @@ class PdfCanvas(QWidget):
     annotation_selected = Signal(object)
     link_page_requested = Signal(int)
     link_uri_requested = Signal(str)
+    selection_started = Signal(int)
 
     def __init__(
         self,
@@ -414,11 +415,27 @@ class PdfCanvas(QWidget):
         except ValueError:
             pass
 
+    def selected_text(self) -> str:
+        return self._selected_text
+
+    def copy_selected_text(self, fallback: str = "") -> str:
+        payload = (self._selected_text or fallback or "").strip()
+        if payload:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(payload)
+        return payload
+
     def keyPressEvent(self, event) -> None:  # type: ignore[override]
         if event.key() == Qt.Key.Key_Escape:
             self.clear_selection()
             event.accept()
             return
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and event.key() == Qt.Key.Key_C:
+            if self._selected_text or self._selected_word:
+                self.copy_selected_text(self._selected_word)
+                event.accept()
+                return
         if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and event.key() == Qt.Key.Key_Z:
             self.undo_last_annotation()
             event.accept()
@@ -1390,10 +1407,7 @@ class PdfCanvas(QWidget):
         copy_btn.setToolTip(_tc("canvas.copy", self._lang))
 
         def _on_copy() -> None:
-            cb = QApplication.clipboard()
-            payload = (self._selected_text or clean).strip()
-            if cb is not None and payload:
-                cb.setText(payload)
+            self.copy_selected_text(clean)
             QTimer.singleShot(0, self._hide_popover)
 
         copy_btn.clicked.connect(_on_copy)
@@ -1576,11 +1590,13 @@ class PdfCanvas(QWidget):
                 return
 
             self.hide_sticky_card()
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
             self._press_pos_px = QPointF(pos)
             self._drag_start_pdf = (x_pdf, y_pdf)
             self._selection_quads_pdf.clear()
             self._selected_text = ""
             self._selected_word = ""
+            self.selection_started.emit(self._page_index)
             self.update()
         super().mousePressEvent(event)
 
@@ -1646,8 +1662,8 @@ class PdfCanvas(QWidget):
         ):
             sx0, sy0 = self._drag_start_pdf
             if math.hypot(x_pdf - sx0, y_pdf - sy0) >= 3.0:
-                sel_text, quads = self._session.select_text_in_rect(
-                    self._page_index, (sx0, sy0, x_pdf, y_pdf)
+                sel_text, quads = self._session.select_text_range(
+                    self._page_index, (sx0, sy0), (x_pdf, y_pdf)
                 )
                 self._selected_text = sel_text
                 self._selection_quads_pdf = quads
@@ -1782,24 +1798,35 @@ class PdfCanvas(QWidget):
                 return
         super().mouseDoubleClickEvent(event)
 
-    def contextMenuEvent(self, event) -> None:
+    def build_context_menu(self, local_pos: QPoint) -> QMenu:
         menu = QMenu(self)
+        p = get_palette(self._mode)
         lookup_word = self._selected_word
-        if not lookup_word and self._session is not None:
+        if not self._selected_text and not lookup_word and self._session is not None:
             try:
                 hit = self._session.hit_test_word_screen(
                     self._page_index,
-                    float(event.pos().x()),
-                    float(event.pos().y()),
+                    float(local_pos.x()),
+                    float(local_pos.y()),
                     scale=self._effective_scale(),
                     rotation=self._rotation,
                 )
                 if hit is not None:
                     lookup_word = hit.word
                     self._selected_word = hit.word
+                    self._selected_text = hit.word
                     self._selection_quads_pdf = [hit.rect_pdf]
+                    self.update()
             except Exception:
                 pass
+
+        copy_act = menu.addAction(
+            load_svg_icon("copy", color=p["icon_color"], size=14),
+            f"{_tc('canvas.copy', self._lang)}\tCtrl+C",
+        )
+        copy_act.setEnabled(bool(self._selected_text or lookup_word))
+        copy_act.triggered.connect(lambda: self.copy_selected_text(lookup_word))
+        menu.addSeparator()
 
         dict_act = menu.addAction(_tc("dict.context_lookup", self._lang))
         dict_act.setEnabled(bool(lookup_word))
@@ -1814,7 +1841,7 @@ class PdfCanvas(QWidget):
             )
 
         note_act = menu.addAction(_tc("canvas.add_note", self._lang))
-        x_pdf, y_pdf = self._screen_to_pdf(float(event.pos().x()), float(event.pos().y()))
+        x_pdf, y_pdf = self._screen_to_pdf(float(local_pos.x()), float(local_pos.y()))
 
         def _prompt_note() -> None:
             txt, ok = QInputDialog.getText(
@@ -1846,7 +1873,10 @@ class PdfCanvas(QWidget):
         undo_act = menu.addAction(_tc("canvas.undo", self._lang))
         undo_act.setEnabled(bool(self._undo_stack))
         undo_act.triggered.connect(self.undo_last_annotation)
+        return menu
 
+    def contextMenuEvent(self, event) -> None:
+        menu = self.build_context_menu(event.pos())
         menu.exec(QCursor.pos())
 
     def paintEvent(self, event) -> None:

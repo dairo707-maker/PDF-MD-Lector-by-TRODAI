@@ -3,6 +3,18 @@
 All notable changes to **PDF/MD Lector by TRODAI** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] - 2026-12-02
+
+### Fixed
+- **Structured Multi-Line PDF Text Selection (`core/pdf_engine.py`, `ui/pdf_canvas.py`):**
+  - Replaced raw bounding-box stream slicing with visual reading-order selection (`PdfDocumentSession.select_text_range`) backed by loose font-advance charboxes and per-page glyph caching (`_page_glyphs_cache`), ensuring multi-line selections follow natural line-by-line flow (top-to-bottom, left-to-right), deduplicate faux-bold glyphs, reconstruct clean word spacing, and keep two-column prose isolated from adjacent columns even when a PDF's internal content stream is out of order.
+  - Upgraded `select_text_in_rect` to also order intersecting glyphs into clean visual lines.
+
+### Added
+- **Right-Click `Copiar (Ctrl+C)` Context Action & Global `Ctrl+C` Shortcut (`ui/pdf_canvas.py`, `ui/viewer_view.py`, `ui/shortcuts_dialog.py`):**
+  - Added `Copiar (Ctrl+C)` at the top of the PDF right-click context menu while preserving existing multi-line selections.
+  - Wired `Ctrl+C` in both `PdfCanvas.keyPressEvent` and `ViewerView.copy_current_selection()` (respecting focused `QLineEdit`/`QTextEdit`/`QPlainTextEdit`/`QTextBrowser` inputs) so right-click Copy, popover Copy, and `Ctrl+C` produce identical line-ordered clipboard text.
+
 ## [0.4.4] - 2026-11-27
 
 ### Performance

@@ -188,6 +188,7 @@ class PdfDocumentSession:
         self._cache: OrderedDict[tuple[int, int, int, int], QImage] = OrderedDict()
         self._cache_bytes = 0
         self._page_sizes_cache: dict[int, tuple[float, float]] = {}
+        self._page_glyphs_cache: dict[int, tuple[list[tuple[int, str, float, float, float, float]], set[int]]] = {}
         self._closed = False
 
     @property
@@ -698,94 +699,341 @@ class PdfDocumentSession:
                 page.close()
             return links
 
-    def select_text_in_rect(
+    def _extract_page_glyphs(
         self,
         page_index: int,
-        rect_pdf: tuple[float, float, float, float],
-    ) -> tuple[str, list[tuple[float, float, float, float]]]:
-        """Extract selected text and line-merged PDF quads intersecting rect_pdf."""
+    ) -> tuple[list[tuple[int, str, float, float, float, float]], set[int]]:
+        """Extract and cache visible non-whitespace glyphs and explicit space indices for a page."""
         import pypdfium2.raw as pdfium_raw
 
         with self._lock:
             self._require_open()
             if page_index < 0 or page_index >= len(self._doc):
-                return ("", [])
-
-            x0, y0, x1, y1 = (float(v) for v in rect_pdf)
-            rx0, ry0, rx1, ry1 = min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
-            pad = 1.0
+                return ([], set())
+            cached = self._page_glyphs_cache.get(page_index)
+            if cached is not None:
+                return cached
 
             page = self._doc[page_index]
             tp = None
+            glyphs: list[tuple[int, str, float, float, float, float]] = []
+            space_indices: set[int] = set()
             try:
                 tp = page.get_textpage()
                 total_chars = int(tp.count_chars())
-                if total_chars <= 0:
-                    return ("", [])
-
-                chars_out: list[str] = []
-                char_boxes: list[tuple[float, float, float, float]] = []
-                line_break_pending = False
-
                 for idx in range(total_chars):
                     code = int(pdfium_raw.FPDFText_GetUnicode(tp.raw, idx))
-                    ch = chr(code) if code > 0 else ""
-                    if not ch:
+                    if code <= 0:
                         continue
-                    if ch in ("\r", "\n"):
-                        if chars_out and not line_break_pending:
-                            line_break_pending = True
+                    ch = chr(code)
+                    if ch in ("\r", "\n", "\u200b", "\ufeff"):
                         continue
-
-                    cl, cb, cr, ct = tp.get_charbox(idx)
+                    if ch.isspace():
+                        space_indices.add(idx)
+                        continue
+                    cl, cb, cr, ct = tp.get_charbox(idx, loose=True)
                     if cr <= cl or ct <= cb:
-                        cl, cb, cr, ct = tp.get_charbox(idx, loose=True)
+                        cl, cb, cr, ct = tp.get_charbox(idx)
                     if cr < cl or ct < cb:
                         continue
-
-                    intersects = not (
-                        cr < (rx0 - pad)
-                        or cl > (rx1 + pad)
-                        or ct < (ry0 - pad)
-                        or cb > (ry1 + pad)
-                    )
-                    if not intersects:
+                    x0, y0 = float(min(cl, cr)), float(min(cb, ct))
+                    x1, y1 = float(max(cl, cr)), float(max(cb, ct))
+                    if (x1 - x0) <= 0.0 and (y1 - y0) <= 0.0:
                         continue
-
-                    if line_break_pending and chars_out:
-                        chars_out.append("\n")
-                    line_break_pending = False
-                    chars_out.append(ch)
-                    if not ch.isspace() and cr > cl and ct > cb:
-                        char_boxes.append((float(cl), float(cb), float(cr), float(ct)))
-
-                sel_text = "".join(chars_out).strip()
-                if not sel_text and char_boxes:
-                    try:
-                        sel_text = (tp.get_text_bounded(rx0, ry0, rx1, ry1) or "").strip()
-                    except Exception:
-                        sel_text = ""
-
-                # Merge charboxes by visual line
-                line_quads: list[tuple[float, float, float, float]] = []
-                for cl, cb, cr, ct in char_boxes:
-                    if not line_quads:
-                        line_quads.append((cl, cb, cr, ct))
-                        continue
-                    pl, pb, pr, pt = line_quads[-1]
-                    prev_cy = (pb + pt) * 0.5
-                    cur_cy = (cb + ct) * 0.5
-                    max_h = max(1.0, pt - pb, ct - cb)
-                    if abs(cur_cy - prev_cy) <= 0.6 * max_h:
-                        line_quads[-1] = (min(pl, cl), min(pb, cb), max(pr, cr), max(pt, ct))
-                    else:
-                        line_quads.append((cl, cb, cr, ct))
-
-                return (sel_text, line_quads)
+                    glyphs.append((idx, ch, x0, y0, x1, y1))
             finally:
                 if tp is not None:
-                    tp.close()
+                    try:
+                        tp.close()
+                    except Exception:
+                        pass
                 page.close()
+
+            result = (glyphs, space_indices)
+            self._page_glyphs_cache[page_index] = result
+            return result
+
+    @staticmethod
+    def _group_glyphs_into_visual_lines(
+        glyphs: list[tuple[int, str, float, float, float, float]],
+    ) -> list[list[tuple[int, str, float, float, float, float]]]:
+        """Group glyphs into visual horizontal lines ordered top-to-bottom, each sorted left-to-right."""
+        if not glyphs:
+            return []
+
+        ordered = sorted(glyphs, key=lambda g: (-((g[3] + g[5]) * 0.5), g[2], g[0]))
+        bands: list[dict[str, object]] = []
+        for g in ordered:
+            _, _, _x0, y0, _x1, y1 = g
+            cy = (y0 + y1) * 0.5
+            gh = max(1.0, y1 - y0)
+            matched: dict[str, object] | None = None
+            best_dy = 1e9
+            for b in bands:
+                b_cy = float(b["cy"])  # type: ignore[arg-type]
+                b_h = float(b["h"])  # type: ignore[arg-type]
+                b_y0 = float(b["y0"])  # type: ignore[arg-type]
+                b_y1 = float(b["y1"])  # type: ignore[arg-type]
+                dy = abs(cy - b_cy)
+                overlap = min(y1, b_y1) - max(y0, b_y0)
+                min_h = max(1.0, min(gh, b_h))
+                if (dy <= 0.55 * max(gh, b_h) or overlap >= 0.45 * min_h) and dy < best_dy:
+                    best_dy = dy
+                    matched = b
+            if matched is None:
+                bands.append({"cy": cy, "h": gh, "y0": y0, "y1": y1, "items": [g]})
+            else:
+                items = matched["items"]
+                assert isinstance(items, list)
+                items.append(g)
+                n = len(items)
+                matched["cy"] = (float(matched["cy"]) * (n - 1) + cy) / n  # type: ignore[arg-type]
+                matched["h"] = max(float(matched["h"]), gh)  # type: ignore[arg-type]
+                matched["y0"] = min(float(matched["y0"]), y0)  # type: ignore[arg-type]
+                matched["y1"] = max(float(matched["y1"]), y1)  # type: ignore[arg-type]
+
+        bands.sort(key=lambda b: -float(b["cy"]))  # type: ignore[arg-type]
+        lines: list[list[tuple[int, str, float, float, float, float]]] = []
+        for b in bands:
+            items = b["items"]
+            assert isinstance(items, list)
+            items.sort(key=lambda g: (g[2], g[4], g[0]))
+            lines.append(items)
+        return lines
+
+    @staticmethod
+    def _order_lines_with_columns(
+        lines: list[list[tuple[int, str, float, float, float, float]]],
+    ) -> list[list[tuple[int, str, float, float, float, float]]]:
+        """Split genuine 2-column prose blocks into column-major reading order while keeping tables row-major."""
+        if len(lines) < 3:
+            return lines
+
+        split_candidates: list[tuple[int, int, float]] = []
+        for li, line in enumerate(lines):
+            if len(line) < 12:
+                continue
+            line_h = max(1.0, sum(max(1.0, g[5] - g[3]) for g in line) / len(line))
+            gutter_min = max(24.0, 2.4 * line_h)
+            best_gap = 0.0
+            best_split = -1
+            best_mid = 0.0
+            for gi in range(len(line) - 1):
+                gap = line[gi + 1][2] - line[gi][4]
+                if gap >= gutter_min and gap > best_gap:
+                    left_w = line[gi][4] - line[0][2]
+                    right_w = line[-1][4] - line[gi + 1][2]
+                    if left_w >= 110.0 and right_w >= 110.0:
+                        best_gap = gap
+                        best_split = gi + 1
+                        best_mid = (line[gi][4] + line[gi + 1][2]) * 0.5
+            if best_split > 0:
+                split_candidates.append((li, best_split, best_mid))
+
+        if len(split_candidates) < 3:
+            return lines
+
+        mids = sorted(m for _, _, m in split_candidates)
+        ref_mid = mids[len(mids) // 2]
+        split_map = {li: sp for li, sp, m in split_candidates if abs(m - ref_mid) <= 22.0}
+        if len(split_map) < 3:
+            return lines
+
+        out: list[list[tuple[int, str, float, float, float, float]]] = []
+        i = 0
+        n = len(lines)
+        while i < n:
+            if i not in split_map:
+                out.append(lines[i])
+                i += 1
+                continue
+            j = i
+            while j < n and j in split_map:
+                j += 1
+            if (j - i) >= 3:
+                left_col = [lines[k][: split_map[k]] for k in range(i, j)]
+                right_col = [lines[k][split_map[k] :] for k in range(i, j)]
+                out.extend(left_col)
+                out.extend(right_col)
+            else:
+                for k in range(i, j):
+                    out.append(lines[k])
+            i = j
+        return out
+
+    @staticmethod
+    def _reconstruct_line_text(
+        line_glyphs: list[tuple[int, str, float, float, float, float]],
+        space_indices: set[int],
+    ) -> str:
+        """Reconstruct clean readable text for a single visual line with proper word spacing."""
+        if not line_glyphs:
+            return ""
+
+        deduped: list[tuple[int, str, float, float, float, float]] = []
+        for g in line_glyphs:
+            if deduped:
+                prev = deduped[-1]
+                pw = max(1.0, prev[4] - prev[2])
+                ph = max(1.0, prev[5] - prev[3])
+                if g[1] == prev[1] and abs(g[2] - prev[2]) < 0.22 * pw and abs(g[3] - prev[3]) < 0.25 * ph:
+                    continue
+            deduped.append(g)
+
+        widths = sorted(max(0.5, g[4] - g[2]) for g in deduped)
+        med_w = widths[len(widths) // 2] if widths else 5.0
+        line_h = max(1.0, sum(max(1.0, g[5] - g[3]) for g in deduped) / len(deduped))
+        intra_run_thresh = max(0.30 * line_h, 0.45 * med_w)
+        cross_run_thresh = max(0.18 * line_h, 0.28 * med_w)
+
+        parts: list[str] = [deduped[0][1]]
+        for idx in range(1, len(deduped)):
+            prev = deduped[idx - 1]
+            cur = deduped[idx]
+            gap = cur[2] - prev[4]
+            lo_ci, hi_ci = min(prev[0], cur[0]), max(prev[0], cur[0])
+            has_explicit_space = (
+                (hi_ci - lo_ci) <= 4
+                and any(k in space_indices for k in range(lo_ci + 1, hi_ci))
+            )
+            if cur[0] == prev[0] + 1:
+                needs_space = gap >= intra_run_thresh
+            else:
+                needs_space = (has_explicit_space and gap >= -0.15 * line_h) or (gap >= cross_run_thresh)
+            if needs_space and parts and parts[-1] != " ":
+                parts.append(" ")
+            parts.append(cur[1])
+        return "".join(parts).strip()
+
+    @staticmethod
+    def _line_bounds(
+        line_glyphs: list[tuple[int, str, float, float, float, float]],
+    ) -> tuple[float, float, float, float]:
+        return (
+            min(g[2] for g in line_glyphs),
+            min(g[3] for g in line_glyphs),
+            max(g[4] for g in line_glyphs),
+            max(g[5] for g in line_glyphs),
+        )
+
+    def select_text_range(
+        self,
+        page_index: int,
+        start_pdf: tuple[float, float],
+        end_pdf: tuple[float, float],
+    ) -> tuple[str, list[tuple[float, float, float, float]]]:
+        """Select text following natural reading structure (line-by-line flow) from start_pdf to end_pdf."""
+        glyphs, space_indices = self._extract_page_glyphs(page_index)
+        if not glyphs:
+            return ("", [])
+
+        raw_lines = self._group_glyphs_into_visual_lines(glyphs)
+        lines = self._order_lines_with_columns(raw_lines)
+        if not lines:
+            return ("", [])
+
+        line_meta = [self._line_bounds(ln) for ln in lines]
+
+        def _locate_cursor(pt: tuple[float, float]) -> tuple[int, int]:
+            px, py = float(pt[0]), float(pt[1])
+            best_li = 0
+            best_key = (1e12, 1e12)
+            for li, (lx0, ly0, lx1, ly1) in enumerate(line_meta):
+                lh = max(1.0, ly1 - ly0)
+                if (ly0 - 0.35 * lh) <= py <= (ly1 + 0.35 * lh):
+                    dy = 0.0
+                elif py > ly1:
+                    dy = py - ly1
+                else:
+                    dy = ly0 - py
+                if lx0 <= px <= lx1:
+                    dx = 0.0
+                elif px < lx0:
+                    dx = lx0 - px
+                else:
+                    dx = px - lx1
+                key = (dy, dx)
+                if key < best_key:
+                    best_key = key
+                    best_li = li
+
+            ln = lines[best_li]
+            lx0, ly0, lx1, ly1 = line_meta[best_li]
+            lh = max(1.0, ly1 - ly0)
+            if py > ly1 + 0.55 * lh:
+                return (best_li, 0)
+            if py < ly0 - 0.55 * lh:
+                return (best_li, len(ln))
+            col = 0
+            for g in ln:
+                mid_x = (g[2] + g[4]) * 0.5
+                if px > mid_x:
+                    col += 1
+                else:
+                    break
+            return (best_li, col)
+
+        s_pos = _locate_cursor(start_pdf)
+        e_pos = _locate_cursor(end_pdf)
+        if e_pos < s_pos:
+            s_pos, e_pos = e_pos, s_pos
+
+        s_li, s_col = s_pos
+        e_li, e_col = e_pos
+
+        selected_texts: list[str] = []
+        line_quads: list[tuple[float, float, float, float]] = []
+
+        for li in range(s_li, e_li + 1):
+            ln = lines[li]
+            if s_li == e_li:
+                seg = ln[s_col:e_col]
+            elif li == s_li:
+                seg = ln[s_col:]
+            elif li == e_li:
+                seg = ln[:e_col]
+            else:
+                seg = ln
+            if not seg:
+                continue
+            txt = self._reconstruct_line_text(seg, space_indices)
+            if txt:
+                selected_texts.append(txt)
+            line_quads.append(self._line_bounds(seg))
+
+        return ("\n".join(selected_texts), line_quads)
+
+    def select_text_in_rect(
+        self,
+        page_index: int,
+        rect_pdf: tuple[float, float, float, float],
+    ) -> tuple[str, list[tuple[float, float, float, float]]]:
+        """Extract visually structured text (ordered top-to-bottom, left-to-right) intersecting rect_pdf."""
+        glyphs, space_indices = self._extract_page_glyphs(page_index)
+        if not glyphs:
+            return ("", [])
+
+        x0, y0, x1, y1 = (float(v) for v in rect_pdf)
+        rx0, ry0, rx1, ry1 = min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+        pad = 1.0
+
+        hit_glyphs = [
+            g
+            for g in glyphs
+            if not (g[4] < (rx0 - pad) or g[2] > (rx1 + pad) or g[5] < (ry0 - pad) or g[3] > (ry1 + pad))
+        ]
+        if not hit_glyphs:
+            return ("", [])
+
+        lines = self._order_lines_with_columns(self._group_glyphs_into_visual_lines(hit_glyphs))
+        selected_texts: list[str] = []
+        line_quads: list[tuple[float, float, float, float]] = []
+        for ln in lines:
+            txt = self._reconstruct_line_text(ln, space_indices)
+            if txt:
+                selected_texts.append(txt)
+            line_quads.append(self._line_bounds(ln))
+        return ("\n".join(selected_texts), line_quads)
 
     def pdf_to_screen_point(
         self,
@@ -884,6 +1132,7 @@ class PdfDocumentSession:
             self._cache.clear()
             self._cache_bytes = 0
             self._page_sizes_cache.clear()
+            self._page_glyphs_cache.clear()
             try:
                 self._doc.close()
             except Exception:

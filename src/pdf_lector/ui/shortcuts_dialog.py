@@ -40,6 +40,8 @@ SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("Home / End", "Ir a la primera / ultima pagina"),
             ("Ctrl + + / Ctrl + -", "Acercar / Alejar zoom (10% - 1200%)"),
             ("Ctrl + 0", "Ajustar al ancho de pagina"),
+            ("Ctrl + 1 / 2 / 3", "Tamano real 100% / Una pagina / Ajustar al alto"),
+            ("Ctrl + C", "Copiar texto seleccionado respetando lineas"),
             ("Ctrl + R", "Rotar pagina 90 grados"),
             ("Ctrl + Z", "Deshacer ultima anotacion o nota"),
             ("Ctrl + Shift + N", "Mostrar / ocultar notas sobre el documento"),

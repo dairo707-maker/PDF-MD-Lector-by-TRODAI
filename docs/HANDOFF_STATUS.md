@@ -4,13 +4,13 @@
 >
 > Lee primero [`CLAUDE.md`](../CLAUDE.md) para las reglas no negociables del proyecto y comandos en OneDrive.
 
-- **Ultima actualizacion:** `2026-11-27T18:24Z`
-- **Base validada previa:** `v0.4.3` (`M12`, GitHub Release `v0.4.3`)
-- **Version entregada:** `0.4.4` (`PDF/MD Lector · by TRODAI`)
+- **Ultima actualizacion:** `2026-12-02T21:15Z`
+- **Base validada previa:** `v0.4.4` (`M13`, GitHub Release `v0.4.4`)
+- **Version entregada:** `0.4.5` (`PDF/MD Lector · by TRODAI`)
 
 ---
 
-## 1. Mapa de Hitos (M1–M12 + Pista E2E)
+## 1. Mapa de Hitos (M1–M14 + Pista E2E)
 
 | Hito | Alcance principal | Estado actual | Notas / Dependencias |
 |---|---|---|---|
@@ -28,6 +28,7 @@
 | **M11 (`v0.4.2`)** | Fix BUG notas fijas/duplicadas que no se ocultaban (`draw_annots` en `pdf_engine.py` + `draw_annots=False` en `PdfTabPage` conservando `draw_annots=True` en impresion/visores externos), edicion inline directamente sobre la nota visual + boton rojo caneca de basura (`StickyDelBtn`/`NoteCardDelBtn`), auditoria cintas solo iconos con tooltips (popover seleccion, marcadores PDF/MD, formato Markdown, HUD presentacion), confirmacion de cambios sin guardar al cerrar ventana o pestana (`MainWindow.closeEvent`/`ViewerView._close_tab`), y malla animada reactiva al puntero en `TopBar` y `Sidebar` (`MotionBackdropWidget(..., chrome_surface=True)`) | **COMPLETED** (`test_m1/m3/m4/m5_*/m6/m7/m8/m9/m10/m11/prototype`: `100 passed in 370.95s`; `STATIC_CHECKS_OK svgs=73`; capturas `v7/` verificadas; build firmado `Valid`) | GitHub Release `v0.4.2` |
 | **M12 (`v0.4.3`)** | Fix definitivo del actualizador directo en Windows (`core/updater.py`, `ui/about_updater_dialog.py`): sustitucion de `DETACHED_PROCESS` por `CREATE_NO_WINDOW \| CREATE_NEW_PROCESS_GROUP` + `stdin/stdout/stderr=DEVNULL`, reemplazo de `timeout /t` por `ping -n 2 127.0.0.1 >nul` + `taskkill /F` de respaldo, ejecucion sincrona `start "" /wait` sobre `PDF-MD-Lector-Setup.exe` con `/SILENT /SP- /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /CURRENTUSER /DIR= /LOG=` antes de relanzar la app, y cierre limpio modal + `QTimer.singleShot(50, app.quit)` | **COMPLETED** (`test_m12_v043_updater_fix`: `2 passed in 3.44s`; resto M1–M11 + prototipo `100/100` en corrida completa previa; build firmado `Valid`) | GitHub Release `v0.4.3` |
 | **M13 (`v0.4.4`)** | Cambio de tema Claro <-> Oscuro sin congelamiento (eliminacion de filtros globales `app.installEventFilter` en `MotionBackdropWidget` + enrutador unico `_TabletProximityRouter` suspendido durante `app.setStyleSheet`, reparacion de fugas `setParent(None)` en `HubView`/`DictionaryPanel`/`NotesPanel`/`MainWindow`, eliminacion de `* { font-family }` en `palette.py`, diferimiento de vistas ocultas y `setUpdatesEnabled`), activacion a primer plano desde el Explorador (`allow_set_foreground_window` + `bring_window_to_foreground` + `MainWindow.bring_to_front`), menu desplegable completo `Ajustar` (`FitMenuBtn`: *Ajustar al ancho*, *Ajustar a una pagina*, *Ajustar al alto*, *Tamano real 100%*, *Desplazamiento continuo*, *Pagina individual*, *Dos paginas lado a lado* con reajuste automatico), y endurecimiento RAM/rendimiento multi-pestana (`PdfDocumentSession` 16 MB buffer / 48 MB activo / 12 MB en segundo plano, cache `_page_sizes_cache`, cancelacion `is_stale_fn`, eviction de pixmaps fuera de ventana visible `+/- 2`, miniaturas perezosas `AsyncThumbnailRenderTask`) | **COMPLETED** (14 suites principales `138 passed in 463.66s`, checks E2E version `2 passed` + `test_m5_integrations_ai_mcp` `4 passed`, capturas `v8/` inspeccionadas, build firmado `Valid`) | GitHub Release `v0.4.4` |
+| **M14 (`v0.4.5`)** | Seleccion de texto PDF multilinea en orden visual estructurado (`PdfDocumentSession.select_text_range` + `select_text_in_rect` mejorado con charboxes `loose=True`, cache por pagina `_page_glyphs_cache`, deduplicacion de falso-negrita, reconstruccion de espacios por palabra y aislamiento de columnas en prosa de 2 columnas aun con stream PDF desordenado), accion `Copiar (Ctrl+C)` en la parte superior del menu contextual (clic derecho preservando seleccion multilinea) y atajo global `Ctrl+C` (`PdfCanvas.keyPressEvent` + `ViewerView.copy_current_selection()` respetando inputs de texto con foco) | **COMPLETED** (`test_m14_text_selection_copy` + seleccion/FA-12 `9 passed in 7.79s`; 11 suites de regresion `85/86` + re-verificacion startup & E2E `8 passed in 2.93s`; build firmado `Valid`) | GitHub Release `v0.4.5` |
 
 ---
 
@@ -210,6 +211,18 @@ Si tomas el relevo tras una interrupcion o limite de cuota:
       - `PDF-MD-Lector.exe` (`Valid`)
       - `PDF-MD-Lector-Setup.exe` (`Valid`, SHA-256 `5421ff5a74e22c8b8ee69cef7fc042321dcdd3ecb40a3031fccb9dd4d90ba468`)
       - `PDF-MD-Lector-Portable.exe` (`Valid`, SHA-256 `90d128a1fe20f1a8a3268d29137959064586c473322f187178c8ddfef58bd289`)
+
+- **2026-12-02 16:15 (-05) — Hito M14 (`v0.4.5`) -> `COMPLETED`:**
+  - **Archivos creados:** `tests/test_m14_text_selection_copy.py`.
+  - **Archivos actualizados:** `VERSION` (`0.4.5`), `pyproject.toml`, `packaging/installer.iss`, `src/pdf_lector/__init__.py`, `src/pdf_lector/api/schemas.py`, `src/pdf_lector/core/pdf_engine.py`, `src/pdf_lector/ui/pdf_canvas.py`, `src/pdf_lector/ui/viewer_view.py`, `src/pdf_lector/ui/shortcuts_dialog.py`, `CHANGELOG.md`, `docs/HANDOFF_STATUS.md`, `tests/{test_m1_foundation_security,test_m4_ui_updater,test_m5_packaging_docs}.py`, `tests/e2e/test_tier1_features.py`.
+  - **Resultados exactos de verificacion:**
+    - Pruebas focalizadas de seleccion/copia (`tests/test_m14_text_selection_copy.py`, hit-testing M3 y `tests/e2e/test_tier1_features.py -k test_fa12`): `9 passed in 7.79s` (exit `0`).
+    - Bateria amplia de regresion (11 suites con `$env:NO_PROXY="127.0.0.1,localhost"`): `85 passed, 1 failed in 195.71s (0:03:15)` (pico transitorio de CPU en `test_m4_cli_version_and_phase1_bench_under_300ms`, mientras `test_startup_first_frame_under_300ms` paso en la misma corrida).
+    - Re-verificacion del benchmark de arranque + E2E (`tests/test_m4_ui_updater.py::test_m4_cli_version_and_phase1_bench_under_300ms` y `tests/e2e/test_tier1_features.py -k "test_fa01_t1_01 or test_fa19_t1_05 or test_fa12"`): `8 passed, 182 deselected in 2.93s` (exit `0`).
+    - Compilacion + firma local (`$env:PDF_LECTOR_SIGN_LOCAL="1"; uv run --no-sync python scripts/build_exe.py`):
+      - `PDF-MD-Lector.exe` (`Valid`)
+      - `PDF-MD-Lector-Setup.exe` (`Valid`, SHA-256 `bc24083a5637a3e7f354d89132baee0a098e175bd696ae43d94beea7744694e0`)
+      - `PDF-MD-Lector-Portable.exe` (`Valid`, SHA-256 `d931ffb186549340f290824fbf4a2dda26cf4e21793321872e8663cf199ac39e`)
 
 
 
