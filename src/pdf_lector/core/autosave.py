@@ -102,6 +102,8 @@ class AutosaveTabState:
     dirty: bool = False
     annotations: list[dict[str, object]] = field(default_factory=list)
     markdown_text: str | None = None
+    fit_mode: str = "custom"
+    layout_mode: str = "continuous"
 
 
 @dataclass
@@ -109,6 +111,7 @@ class SessionSnapshot:
     version: int = 1
     saved_at_iso: str = ""
     clean_exit: bool = False
+    restore_on_next_launch: bool = False
     active_index: int = 0
     tabs: list[AutosaveTabState] = field(default_factory=list)
 
@@ -159,12 +162,18 @@ class SessionAutosaveManager:
             if not ok:
                 continue
             dt = "md" if str(item.get("doc_type")) == "md" else "pdf"
+            fit_raw = str(item.get("fit_mode") or "custom").strip()
+            if fit_raw not in ("custom", "fit_width", "fit_page", "fit_height", "actual_size"):
+                fit_raw = "custom"
+            layout_raw = str(item.get("layout_mode") or "continuous").strip()
+            if layout_raw not in ("continuous", "single", "two_page"):
+                layout_raw = "continuous"
             tabs.append(
                 AutosaveTabState(
                     doc_path=path_str,
                     doc_type=dt,
                     page_index=max(0, int(item.get("page_index") or 0)),
-                    zoom=max(0.4, min(3.0, float(item.get("zoom") or 1.0))),
+                    zoom=max(0.10, min(12.0, float(item.get("zoom") or 1.0))),
                     rotation=int(item.get("rotation") or 0) % 360,
                     scroll_y=max(0, int(item.get("scroll_y") or 0)),
                     dirty=bool(item.get("dirty", False)),
@@ -176,12 +185,15 @@ class SessionAutosaveManager:
                         if item.get("markdown_text") is not None
                         else None
                     ),
+                    fit_mode=fit_raw,
+                    layout_mode=layout_raw,
                 )
             )
         return SessionSnapshot(
             version=int(raw.get("version") or 1),
             saved_at_iso=str(raw.get("saved_at_iso") or ""),
             clean_exit=bool(raw.get("clean_exit", False)),
+            restore_on_next_launch=bool(raw.get("restore_on_next_launch", False)),
             active_index=max(0, int(raw.get("active_index") or 0)),
             tabs=tabs,
         )
@@ -199,7 +211,7 @@ class SessionAutosaveManager:
         snap = self.load_snapshot()
         if snap is None or not snap.tabs:
             return False
-        if previous_crashed or (not snap.clean_exit):
+        if snap.restore_on_next_launch or previous_crashed or (not snap.clean_exit):
             return True
         return False
 

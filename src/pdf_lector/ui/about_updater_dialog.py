@@ -83,6 +83,7 @@ class AboutUpdaterDialog(QDialog):
         state_path: Path | None = None,
         has_unsaved_fn: Callable[[], bool] | None = None,
         has_active_tasks_fn: Callable[[], bool] | None = None,
+        before_restart_fn: Callable[[], None] | None = None,
         initial_release: ReleaseInfo | None = None,
         lang: str = "es",
         mode: str = "dark",
@@ -96,6 +97,7 @@ class AboutUpdaterDialog(QDialog):
         self._state_path = state_path
         self._has_unsaved_fn = has_unsaved_fn
         self._has_active_tasks_fn = has_active_tasks_fn
+        self._before_restart_fn = before_restart_fn
         self._state = load_updater_state(self._state_path)
         self._latest_release: ReleaseInfo | None = initial_release
         self._downloaded_installer_path: Path | None = None
@@ -419,6 +421,12 @@ class AboutUpdaterDialog(QDialog):
         if self._has_active_tasks_fn and self._has_active_tasks_fn():
             self.status_lbl.setText("Espera a que terminen las tareas activas antes de actualizar.")
             return False
+
+        if self._before_restart_fn is not None:
+            try:
+                self._before_restart_fn()
+            except Exception:
+                pass
 
         relaunch_exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
         try:

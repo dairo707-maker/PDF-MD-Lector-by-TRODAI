@@ -382,6 +382,17 @@ def launch_app(argv: list[str] | None = None) -> int:
             QTimer.singleShot(1500, win.start_background_update_check)
 
     def _on_about_to_quit() -> None:
+        win_obj = state.get("win")
+        if win_obj is not None:
+            try:
+                import shiboken6  # noqa: PLC0415
+
+                if shiboken6.isValid(win_obj):
+                    if win_obj._profile_save_timer.isActive():  # type: ignore[attr-defined]
+                        win_obj._profile_save_timer.stop()  # type: ignore[attr-defined]
+                        win_obj._flush_profile_save()  # type: ignore[attr-defined]
+            except Exception:
+                pass
         if crash_guard is not None:
             crash_guard.mark_clean_exit()
             crash_guard.uninstall()

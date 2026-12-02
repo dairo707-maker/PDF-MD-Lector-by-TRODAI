@@ -133,6 +133,7 @@ class MainWindow(QMainWindow):
         self._updater_state_path = updater_state_path
         self.autosave_manager = SessionAutosaveManager(base_dir=autosave_dir)
         self._active_release: ReleaseInfo | None = None
+        self._pending_update_restart: bool = False
         self._update_workers: list[_BgUpdateCheckWorker] = []
         self._ai_panel: Any = None
         self._active_tool_workspace: Any = None
@@ -631,7 +632,24 @@ class MainWindow(QMainWindow):
         self.save_all_documents()
         self.recovery_banner.setVisible(False)
 
-    def save_autosave_snapshot(self, *, clean_exit: bool = False) -> Path:
+    def prepare_for_update_restart(self) -> Path:
+        """Flush all pending user preferences/profile and mark open tabs for seamless post-update restore."""
+        self._pending_update_restart = True
+        if self._autosave_timer.isActive():
+            self._autosave_timer.stop()
+        if self._autosave_debounce_timer.isActive():
+            self._autosave_debounce_timer.stop()
+        if self._profile_save_timer.isActive():
+            self._profile_save_timer.stop()
+        self._flush_profile_save()
+        return self.save_autosave_snapshot(clean_exit=True, restore_on_next_launch=True)
+
+    def save_autosave_snapshot(
+        self,
+        *,
+        clean_exit: bool = False,
+        restore_on_next_launch: bool = False,
+    ) -> Path:
         tabs_payload: list[AutosaveTabState] = []
         for idx in range(self.viewer_view.tabs.count()):
             w = self.viewer_view.tabs.widget(idx)
@@ -649,6 +667,8 @@ class MainWindow(QMainWindow):
                         scroll_y=int(vbar.value()) if vbar is not None else 0,
                         dirty=dirty,
                         annotations=annots,
+                        fit_mode=str(w.fit_mode() if callable(getattr(w, "fit_mode", None)) else "custom"),
+                        layout_mode=str(w.page_layout_mode() if callable(getattr(w, "page_layout_mode", None)) else "continuous"),
                     )
                 )
             elif isinstance(w, MarkdownTabPage):
@@ -663,6 +683,7 @@ class MainWindow(QMainWindow):
                 )
         snap = SessionSnapshot(
             clean_exit=bool(clean_exit),
+            restore_on_next_launch=bool(restore_on_next_launch),
             active_index=max(0, self.viewer_view.tabs.currentIndex()),
             tabs=tabs_payload,
         )
@@ -675,6 +696,9 @@ class MainWindow(QMainWindow):
         if snap is None or not snap.tabs:
             return 0
 
+        is_planned_update_restore = bool(
+            snap.restore_on_next_launch and snap.clean_exit and not previous_crashed
+        )
         restored = 0
         has_dirty_recovered = False
         for tstate in snap.tabs:
@@ -684,7 +708,19 @@ class MainWindow(QMainWindow):
             restored += 1
             tab = self.viewer_view.current_tab()
             if isinstance(tab, PdfTabPage):
-                if abs(tab.zoom - tstate.zoom) > 0.01:
+                if tstate.layout_mode in ("continuous", "single", "two_page") and hasattr(tab, "set_page_layout_mode"):
+                    cur_layout = tab.page_layout_mode() if callable(getattr(tab, "page_layout_mode", None)) else "continuous"
+                    if cur_layout != tstate.layout_mode:
+                        tab.set_page_layout_mode(tstate.layout_mode)
+                if tstate.fit_mode == "fit_width" and hasattr(tab, "fit_width"):
+                    tab.fit_width()
+                elif tstate.fit_mode == "fit_page" and hasattr(tab, "fit_page"):
+                    tab.fit_page()
+                elif tstate.fit_mode == "fit_height" and hasattr(tab, "fit_height"):
+                    tab.fit_height()
+                elif tstate.fit_mode == "actual_size" and hasattr(tab, "set_actual_size"):
+                    tab.set_actual_size()
+                elif abs(tab.zoom - tstate.zoom) > 0.01:
                     tab.set_zoom(tstate.zoom)
                 if tstate.rotation % 360 != tab.rotation:
                     tab.rotation = tstate.rotation % 360
@@ -694,7 +730,11 @@ class MainWindow(QMainWindow):
                 if 0 <= tstate.page_index < tab.session.page_count:
                     tab.set_page(tstate.page_index)
                 if tstate.scroll_y > 0:
-                    tab.scroll.verticalScrollBar().setValue(tstate.scroll_y)
+                    tab._programmatic_scroll = True
+                    try:
+                        tab.scroll.verticalScrollBar().setValue(tstate.scroll_y)
+                    finally:
+                        tab._programmatic_scroll = False
                 if tstate.dirty and tstate.annotations:
                     tab.shared_annotations.records = [
                         deserialize_annotation(a) for a in tstate.annotations
@@ -712,12 +752,22 @@ class MainWindow(QMainWindow):
                 self.viewer_view.tabs.setCurrentIndex(snap.active_index)
             self.viewer_view._on_tab_state_changed()
             self.switch_view(1, immediate=True)
-            msg = "Se recupero tu ultima sesion autoguardada tras un cierre inesperado."
-            if has_dirty_recovered:
-                msg += " Tienes cambios sin guardar restaurados."
-            self.recovery_banner_lbl.setText(msg)
+            if is_planned_update_restore and not has_dirty_recovered:
+                self.save_autosave_snapshot(clean_exit=False, restore_on_next_launch=False)
+                self.recovery_banner_lbl.setText(
+                    "Se restauraron tus documentos abiertos tras la actualizacion."
+                )
+                self.rec_save_all_btn.setVisible(False)
+            else:
+                msg = "Se recupero tu ultima sesion autoguardada tras un cierre inesperado."
+                if has_dirty_recovered:
+                    msg += " Tienes cambios sin guardar restaurados."
+                self.recovery_banner_lbl.setText(msg)
+                self.rec_save_all_btn.setVisible(True)
             self._apply_update_banner_theme()
             self.recovery_banner.setVisible(True)
+        elif snap.restore_on_next_launch:
+            self.save_autosave_snapshot(clean_exit=False, restore_on_next_launch=False)
         return restored
 
     def start_background_update_check(
@@ -910,6 +960,7 @@ class MainWindow(QMainWindow):
             state_path=self._updater_state_path,
             has_unsaved_fn=self.has_unsaved_changes,
             has_active_tasks_fn=lambda: len(self.task_manager.active_tasks()) > 0,
+            before_restart_fn=self.prepare_for_update_restart,
             initial_release=self._active_release,
             lang=self._profile.language,
             mode=self._profile.base_mode,
@@ -1323,7 +1374,10 @@ class MainWindow(QMainWindow):
         if self._deferred_theme_timer.isActive():
             self._deferred_theme_timer.stop()
         try:
-            self.save_autosave_snapshot(clean_exit=True)
+            self.save_autosave_snapshot(
+                clean_exit=True,
+                restore_on_next_launch=self._pending_update_restart,
+            )
         except Exception:
             pass
         if self._profile_save_timer.isActive():
