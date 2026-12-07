@@ -4,13 +4,13 @@
 >
 > Lee primero [`CLAUDE.md`](../CLAUDE.md) para las reglas no negociables del proyecto y comandos en OneDrive.
 
-- **Ultima actualizacion:** `2026-12-02T21:15Z`
-- **Base validada previa:** `v0.4.4` (`M13`, GitHub Release `v0.4.4`)
-- **Version entregada:** `0.4.5` (`PDF/MD Lector · by TRODAI`)
+- **Ultima actualizacion:** `2026-12-07T14:22Z`
+- **Base validada previa:** `v0.4.5` (`M14`, GitHub Release `v0.4.5`)
+- **Version entregada:** `0.4.6` (`PDF/MD Lector · by TRODAI`)
 
 ---
 
-## 1. Mapa de Hitos (M1–M14 + Pista E2E)
+## 1. Mapa de Hitos (M1–M16 + Pista E2E)
 
 | Hito | Alcance principal | Estado actual | Notas / Dependencias |
 |---|---|---|---|
@@ -29,6 +29,7 @@
 | **M12 (`v0.4.3`)** | Fix definitivo del actualizador directo en Windows (`core/updater.py`, `ui/about_updater_dialog.py`): sustitucion de `DETACHED_PROCESS` por `CREATE_NO_WINDOW \| CREATE_NEW_PROCESS_GROUP` + `stdin/stdout/stderr=DEVNULL`, reemplazo de `timeout /t` por `ping -n 2 127.0.0.1 >nul` + `taskkill /F` de respaldo, ejecucion sincrona `start "" /wait` sobre `PDF-MD-Lector-Setup.exe` con `/SILENT /SP- /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /CURRENTUSER /DIR= /LOG=` antes de relanzar la app, y cierre limpio modal + `QTimer.singleShot(50, app.quit)` | **COMPLETED** (`test_m12_v043_updater_fix`: `2 passed in 3.44s`; resto M1–M11 + prototipo `100/100` en corrida completa previa; build firmado `Valid`) | GitHub Release `v0.4.3` |
 | **M13 (`v0.4.4`)** | Cambio de tema Claro <-> Oscuro sin congelamiento (eliminacion de filtros globales `app.installEventFilter` en `MotionBackdropWidget` + enrutador unico `_TabletProximityRouter` suspendido durante `app.setStyleSheet`, reparacion de fugas `setParent(None)` en `HubView`/`DictionaryPanel`/`NotesPanel`/`MainWindow`, eliminacion de `* { font-family }` en `palette.py`, diferimiento de vistas ocultas y `setUpdatesEnabled`), activacion a primer plano desde el Explorador (`allow_set_foreground_window` + `bring_window_to_foreground` + `MainWindow.bring_to_front`), menu desplegable completo `Ajustar` (`FitMenuBtn`: *Ajustar al ancho*, *Ajustar a una pagina*, *Ajustar al alto*, *Tamano real 100%*, *Desplazamiento continuo*, *Pagina individual*, *Dos paginas lado a lado* con reajuste automatico), y endurecimiento RAM/rendimiento multi-pestana (`PdfDocumentSession` 16 MB buffer / 48 MB activo / 12 MB en segundo plano, cache `_page_sizes_cache`, cancelacion `is_stale_fn`, eviction de pixmaps fuera de ventana visible `+/- 2`, miniaturas perezosas `AsyncThumbnailRenderTask`) | **COMPLETED** (14 suites principales `138 passed in 463.66s`, checks E2E version `2 passed` + `test_m5_integrations_ai_mcp` `4 passed`, capturas `v8/` inspeccionadas, build firmado `Valid`) | GitHub Release `v0.4.4` |
 | **M14 (`v0.4.5`)** | Seleccion de texto PDF multilinea en orden visual estructurado (`PdfDocumentSession.select_text_range` + `select_text_in_rect` mejorado con charboxes `loose=True`, cache por pagina `_page_glyphs_cache`, deduplicacion de falso-negrita, reconstruccion de espacios por palabra y aislamiento de columnas en prosa de 2 columnas aun con stream PDF desordenado), accion `Copiar (Ctrl+C)` en la parte superior del menu contextual (clic derecho preservando seleccion multilinea) y atajo global `Ctrl+C` (`PdfCanvas.keyPressEvent` + `ViewerView.copy_current_selection()` respetando inputs de texto con foco) | **COMPLETED** (`test_m14_text_selection_copy` + seleccion/FA-12 `9 passed in 7.79s`; 11 suites de regresion `85/86` + re-verificacion startup & E2E `8 passed in 2.93s`; build firmado `Valid`) | GitHub Release `v0.4.5` |
+| **M15–M16 (`v0.4.6`)** | Preservacion total de datos de usuario y continuidad de pestanas abiertas en actualizaciones (`prepare_for_update_restart`, `restore_on_next_launch`, `fit_mode`/`layout_mode`, fix `_programmatic_scroll` en `recover_previous_session`, directivas `UsePrevious*` en `installer.iss`) + panel lateral desplegable `ViewerToolsPanel` dentro del Visor PDF (`Ctrl+T`, 4 grupos contextuales sobre el PDF activo, copia segura por defecto + toggle opcional `Reemplazar archivo actual` con recarga atomica `replace_and_reload_pdf` + boton `Usar PDF abierto` en `ToolWorkspace`) | **COMPLETED** (`M1`+`M4`+`M5`+`M12`+`M14`+`M15`+`M16`: `48 passed in 166.15s`; E2E version `2 passed in 2.74s`; `STATIC_EMOJI_CHECK_OK`; build firmado `Valid`) | GitHub Release `v0.4.6` |
 
 ---
 
@@ -223,6 +224,18 @@ Si tomas el relevo tras una interrupcion o limite de cuota:
       - `PDF-MD-Lector.exe` (`Valid`)
       - `PDF-MD-Lector-Setup.exe` (`Valid`, SHA-256 `bc24083a5637a3e7f354d89132baee0a098e175bd696ae43d94beea7744694e0`)
       - `PDF-MD-Lector-Portable.exe` (`Valid`, SHA-256 `d931ffb186549340f290824fbf4a2dda26cf4e21793321872e8663cf199ac39e`)
+
+- **2026-12-07 09:22 (-05) — Hitos M15–M16 (`v0.4.6`) -> `COMPLETED`:**
+  - **Archivos creados:** `src/pdf_lector/ui/viewer_tools_panel.py`, `tests/test_m15_upgrade_data_preservation.py`, `tests/test_m16_viewer_contextual_tools.py`.
+  - **Archivos actualizados:** `VERSION` (`0.4.6`), `pyproject.toml`, `packaging/installer.iss`, `src/pdf_lector/__init__.py`, `src/pdf_lector/api/schemas.py`, `src/pdf_lector/app.py`, `src/pdf_lector/core/autosave.py`, `src/pdf_lector/ui/{about_updater_dialog,main_window,shortcuts_dialog,tool_workspace,viewer_view}.py`, `CHANGELOG.md`, `docs/HANDOFF_STATUS.md`, `tests/{test_m1_foundation_security,test_m4_ui_updater,test_m5_packaging_docs}.py`, `tests/e2e/test_tier1_features.py`.
+  - **Resultados exactos de verificacion:**
+    - Suites `M1`, `M4`, `M5`, `M12`, `M14`, `M15`, `M16`: `48 passed in 166.15s (0:02:46)` (exit `0`).
+    - E2E version/branding (`test_fa01_t1_01`, `test_fa19_t1_05`): `2 passed, 187 deselected in 2.74s` (exit `0`).
+    - Check estatico cero emojis: `STATIC_EMOJI_CHECK_OK`.
+    - Compilacion + firma local (`$env:PDF_LECTOR_SIGN_LOCAL="1"; uv run --no-sync python scripts/build_exe.py`):
+      - `PDF-MD-Lector.exe` (`Valid`)
+      - `PDF-MD-Lector-Setup.exe` (`Valid`, SHA-256 `32cbc81d6a3fafe89f310c4136f6bc81637a0474f3f6ef00069d8736ff48e91a`)
+      - `PDF-MD-Lector-Portable.exe` (`Valid`, SHA-256 `ec5c5cc36f92821fa4018e006aa4cd3de13fdba2a5986ab6b66cee1cd2b19d37`)
 
 
 

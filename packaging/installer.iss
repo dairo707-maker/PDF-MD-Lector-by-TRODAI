@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for PDF/MD Lector by TRODAI — Multilingual Per-User Windows 11 Installer
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.5"
+  #define MyAppVersion "0.4.6"
 #endif
 
 #define MyAppName "PDF/MD Lector"

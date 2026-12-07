@@ -3,6 +3,18 @@
 All notable changes to **PDF/MD Lector by TRODAI** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.6] - 2026-12-07
+
+### Added
+- **Collapsible In-Viewer Contextual PDF Tools Drawer (`ui/viewer_tools_panel.py`, `ui/viewer_view.py`, `ui/tool_workspace.py`, `ui/main_window.py`, `ui/shortcuts_dialog.py`):**
+  - Added a collapsible **Herramientas PDF** side panel directly inside the PDF Viewer (toolbar button, right rail toggle, and `Ctrl+T` shortcut), grouped into *Organizar paginas*, *Editar documento*, *Optimizar y convertir*, and *Seguridad y firma* with live search filter while keeping the open PDF visible beside it.
+  - Every tool automatically pre-loads the currently open PDF (including multi-input tools like `merge_pdf`, `overlay_pdf`, and `compare_pdf`), creates a safe sibling copy opened automatically in a new tab by default, and offers an optional *"Reemplazar archivo actual (recargar pestana)"* toggle (unchecked by default on irreversible tools) that cleanly releases Windows PDFium locks (`replace_and_reload_pdf`) and reloads the exact same tab in place.
+  - Added 1-click **"Usar PDF abierto"** and automatic active-PDF pre-loading to `ToolWorkspace` when switching from the Viewer or Hub.
+- **Guaranteed User-Data & Open-Session Preservation Across Updates (`core/autosave.py`, `ui/about_updater_dialog.py`, `ui/main_window.py`, `app.py`, `packaging/installer.iss`):**
+  - Added `MainWindow.prepare_for_update_restart()` invoked right before detached installer restarts to flush pending debounced `theme_profile.json` writes and persist all open tabs (`page_index`, `zoom` up to `1200%`, `rotation`, `fit_mode`, `layout_mode`, `scroll_y`, `active_index`) with `restore_on_next_launch=True` so they reopen automatically after updating without showing a crash warning.
+  - Fixed `recover_previous_session()` scroll restoration (`_programmatic_scroll = True`) so restored `current_page` is never reset to page `0` before window layout.
+  - Added explicit `UsePreviousAppDir=yes`, `UsePreviousGroup=yes`, `UsePreviousTasks=yes`, and `UsePreviousLanguage=yes` directives to `packaging/installer.iss`.
+
 ## [0.4.5] - 2026-12-02
 
 ### Fixed
