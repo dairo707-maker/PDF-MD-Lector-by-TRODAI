@@ -47,6 +47,7 @@ _WS_TEXTS: dict[str, dict[str, str]] = {
         "back": "Volver a Herramientas",
         "inputs": "Cola de archivos de entrada (arrastra o selecciona varios)",
         "add_files": "Agregar archivos",
+        "use_open_doc": "Usar PDF abierto",
         "move_up": "Subir",
         "move_down": "Bajar",
         "remove_file": "Quitar",
@@ -77,6 +78,7 @@ _WS_TEXTS: dict[str, dict[str, str]] = {
         "back": "Back to Tools",
         "inputs": "Input queue (drag & drop or add multiple files)",
         "add_files": "Add files",
+        "use_open_doc": "Use open PDF",
         "move_up": "Up",
         "move_down": "Down",
         "remove_file": "Remove",
@@ -107,6 +109,7 @@ _WS_TEXTS: dict[str, dict[str, str]] = {
         "back": "Voltar as Ferramentas",
         "inputs": "Fila de entrada (arraste ou selecione varios)",
         "add_files": "Adicionar arquivos",
+        "use_open_doc": "Usar PDF aberto",
         "move_up": "Subir",
         "move_down": "Descer",
         "remove_file": "Remover",
@@ -150,12 +153,15 @@ class ToolWorkspace(QWidget):
         lang: str = "es",
         mode: str = "dark",
         show_back: bool = False,
+        active_doc_path: Path | None = None,
+        preload_active_doc: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.tool_def = tool_def
         self._lang = lang if lang in ("es", "en", "pt") else "es"
         self._mode = mode if mode in ("dark", "light") else "dark"
+        self._active_doc_path: Path | None = Path(active_doc_path) if active_doc_path is not None else None
         self._inputs: list[Path] = []
         self._output: Path | None = None
         self._last_result: ToolResult | None = None
@@ -247,6 +253,15 @@ class ToolWorkspace(QWidget):
         self.add_files_btn = AdaptiveButton(txt["add_files"], in_card, role="GhostAction")
         self.add_files_btn.clicked.connect(self._browse_inputs)
         in_btns.addWidget(self.add_files_btn)
+
+        self.use_active_doc_btn = AdaptiveButton(txt["use_open_doc"], in_card, role="GhostAction")
+        self.use_active_doc_btn.setVisible(
+            self._active_doc_path is not None and self._active_doc_path.exists()
+        )
+        if self._active_doc_path is not None:
+            self.use_active_doc_btn.setToolTip(str(self._active_doc_path.name))
+        self.use_active_doc_btn.clicked.connect(self.add_active_document)
+        in_btns.addWidget(self.use_active_doc_btn)
 
         self.move_up_btn = AdaptiveButton(txt["move_up"], in_card, role="GhostAction")
         self.move_up_btn.clicked.connect(lambda: self._move_selected_input(-1))
@@ -395,6 +410,14 @@ class ToolWorkspace(QWidget):
 
         self._sync_preview_controls(False)
         self.apply_theme(self._mode)
+        if preload_active_doc and self._active_doc_path is not None and self._active_doc_path.exists():
+            self.add_active_document()
+
+    def add_active_document(self) -> bool:
+        """Append the currently open viewer document directly into this tool's input queue."""
+        if self._active_doc_path is None or not self._active_doc_path.exists():
+            return False
+        return self.add_input_path(self._active_doc_path)
 
     def _build_param_controls(self, parent: QWidget) -> None:
         txt = _WS_TEXTS[self._lang]

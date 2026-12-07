@@ -50,6 +50,7 @@ from .presentation_view import PresentationWindow
 from .print_dialog import PrintPdfDialog
 from .share_dialog import ShareDocumentDialog
 from .svg_icons import load_svg_icon
+from .viewer_tools_panel import ViewerToolsPanel
 from .widgets import AdaptiveButton, FlowLayout, StatusTag
 
 _LOCAL_VIEWER_TEXTS: dict[str, dict[str, str]] = {
@@ -1535,6 +1536,8 @@ class ViewerView(QWidget):
     active_document_changed = Signal(object)
     document_opened = Signal(object, int)
     document_edited = Signal()
+    full_tool_workspace_requested = Signal(str)
+    viewer_tool_executed = Signal(str)
 
     def __init__(
         self,
@@ -1594,6 +1597,12 @@ class ViewerView(QWidget):
         self.share_btn.setProperty("role", "GhostAction")
         self.share_btn.clicked.connect(self.open_share_dialog)
         bar_row.addWidget(self.share_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.tools_btn = QPushButton("", bar_frame)
+        self.tools_btn.setProperty("role", "GhostAction")
+        self.tools_btn.setCheckable(True)
+        self.tools_btn.clicked.connect(self.set_tools_panel_visible)
+        bar_row.addWidget(self.tools_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         bar_row.addWidget(self._make_v_sep(bar_frame))
 
@@ -1797,6 +1806,15 @@ class ViewerView(QWidget):
         self.notes_panel.notes_visibility_toggled.connect(self.set_notes_visible)
         self._body_row.addWidget(self.notes_panel)
 
+        self.tools_panel = ViewerToolsPanel(lang=self._lang, mode=self._mode, parent=self)
+        self.tools_panel.setVisible(False)
+        self.tools_panel.close_requested.connect(lambda: self.set_tools_panel_visible(False))
+        self.tools_panel.open_result_requested.connect(lambda p: self.open_document(Path(p)))
+        self.tools_panel.replace_active_pdf_requested.connect(self._on_replace_active_pdf_requested)
+        self.tools_panel.open_full_workspace_requested.connect(self.full_tool_workspace_requested.emit)
+        self.tools_panel.tool_executed.connect(lambda tid, _res: self.viewer_tool_executed.emit(tid))
+        self._body_row.addWidget(self.tools_panel)
+
         # Adobe-Style Right Vertical Tool Rail
         self.right_rail = QFrame(self)
         self.right_rail.setObjectName("AdobeRightRail")
@@ -1826,6 +1844,12 @@ class ViewerView(QWidget):
         self.ink_rail_btn.setCheckable(True)
         self.ink_rail_btn.clicked.connect(self._toggle_ink_bar)
         rr_lay.addWidget(self.ink_rail_btn)
+
+        self.tools_rail_btn = QPushButton("", self.right_rail)
+        self.tools_rail_btn.setProperty("role", "ModeTab")
+        self.tools_rail_btn.setCheckable(True)
+        self.tools_rail_btn.clicked.connect(self.set_tools_panel_visible)
+        rr_lay.addWidget(self.tools_rail_btn)
 
         self.notes_rail_btn = QPushButton("", self.right_rail)
         self.notes_rail_btn.setProperty("role", "ModeTab")
@@ -1878,6 +1902,7 @@ class ViewerView(QWidget):
             ("Ctrl+C", self.copy_current_selection),
             ("Ctrl+Z", self._undo_current),
             ("Ctrl+Shift+N", self.toggle_notes_visible),
+            ("Ctrl+T", lambda: self.set_tools_panel_visible(not self.tools_panel.isVisible())),
             ("PgDown", lambda: self._step_page(1)),
             ("PgUp", lambda: self._step_page(-1)),
             ("Home", self._jump_first_page),
@@ -1911,6 +1936,7 @@ class ViewerView(QWidget):
             (self.find_btn, _tv("viewer.find", self._lang)),
             (self.print_btn, _tv("viewer.print", self._lang)),
             (self.share_btn, _tv("viewer.share", self._lang)),
+            (self.tools_btn, "Herramientas PDF (Ctrl+T)"),
             (self.zoom_out_btn, t("viewer.zoom_out", self._lang)),
             (self.zoom_in_btn, t("viewer.zoom_in", self._lang)),
             (self.fit_btn, t("viewer.fit_width", self._lang)),
@@ -1926,6 +1952,7 @@ class ViewerView(QWidget):
             (self.thumbs_rail_btn, _tv("viewer.rail.thumbs_title", self._lang)),
             (self.toc_rail_btn, _tv("viewer.rail.toc_title", self._lang)),
             (self.ink_rail_btn, _tv("viewer.rail.ink_tools", self._lang)),
+            (self.tools_rail_btn, "Herramientas PDF"),
             (self.notes_rail_btn, _tv("viewer.rail.notes", self._lang)),
             (self.dict_btn, t("viewer.dictionary", self._lang)),
             (self.ai_rail_btn, _tv("viewer.rail.ai", self._lang)),
@@ -2090,6 +2117,7 @@ class ViewerView(QWidget):
         self._sync_toolbar_state()
         self._sync_right_rail_state()
         self._sync_notes_panel()
+        self._sync_tools_panel()
         if isinstance(tab, PdfTabPage):
             tab.set_notes_visible(self.toggle_notes_vis_btn.isChecked())
             tab.restore_for_foreground()
@@ -2241,12 +2269,133 @@ class ViewerView(QWidget):
 
     def set_notes_panel_visible(self, visible: bool) -> None:
         want = bool(visible)
+        if want and self.tools_panel.isVisible():
+            self.set_tools_panel_visible(False)
         self.notes_panel.setVisible(want)
         self.notes_rail_btn.blockSignals(True)
         self.notes_rail_btn.setChecked(want)
         self.notes_rail_btn.blockSignals(False)
         if want:
             self._sync_notes_panel()
+
+    def set_tools_panel_visible(self, visible: bool) -> None:
+        want = bool(visible)
+        if want:
+            if self.notes_panel.isVisible():
+                self.set_notes_panel_visible(False)
+            if self.dict_panel.isVisible() and not self._is_dict_detached:
+                self.set_dictionary_visible(False)
+        self.tools_panel.setVisible(want)
+        for btn in (self.tools_btn, self.tools_rail_btn):
+            btn.blockSignals(True)
+            btn.setChecked(want)
+            btn.blockSignals(False)
+        if want:
+            self._sync_tools_panel()
+
+    def _sync_tools_panel(self) -> None:
+        if not shiboken6.isValid(self.tools_panel):
+            return
+        tab = self._current_tab()
+        if isinstance(tab, PdfTabPage):
+            self.tools_panel.set_active_document(tab.pdf_path, page_count=tab.session.page_count)
+        else:
+            self.tools_panel.set_active_document(None, page_count=0)
+
+    def _on_replace_active_pdf_requested(self, target_pdf: object, temp_new_pdf: object) -> None:
+        self.replace_and_reload_pdf(Path(target_pdf), Path(temp_new_pdf))
+
+    def replace_and_reload_pdf(self, target_pdf: Path, temp_new_pdf: Path) -> bool:
+        """Close the active PDFium handle for target_pdf, atomically replace it, and reload the exact same tab."""
+        import os as _os  # noqa: PLC0415
+
+        target = Path(target_pdf).resolve()
+        temp_src = Path(temp_new_pdf)
+        if not temp_src.exists():
+            return False
+
+        match_idx = -1
+        old_page = 0
+        old_zoom = 1.0
+        old_rotation = 0
+        old_fit = "custom"
+        old_layout = "continuous"
+        old_title = target.name
+        old_tab: PdfTabPage | None = None
+
+        for idx in range(self.tabs.count()):
+            w = self.tabs.widget(idx)
+            if isinstance(w, PdfTabPage) and w.pdf_path.resolve() == target:
+                match_idx = idx
+                old_tab = w
+                old_page = int(w.current_page)
+                old_zoom = float(w.zoom)
+                old_rotation = int(w.rotation)
+                old_fit = str(w.fit_mode())
+                old_layout = str(w.page_layout_mode())
+                old_title = str(w.property("base_tab_title") or target.name)
+                break
+
+        if old_tab is not None:
+            old_tab.cleanup()
+            self.tabs.removeTab(match_idx)
+            old_tab.hide()
+            old_tab.deleteLater()
+
+        try:
+            _os.replace(temp_src, target)
+        except Exception:
+            if old_tab is not None:
+                self.open_pdf(target, title_override=old_title)
+            return False
+
+        try:
+            new_tab = PdfTabPage(
+                target,
+                bookmarks_store=self._bookmarks,
+                guard=self._guard,
+                continuous_scroll=self._continuous_scroll,
+                parent=self.tabs,
+            )
+        except Exception:
+            return False
+
+        new_tab.retranslate(self._lang)
+        new_tab.apply_profile(self._profile)
+        new_tab.state_changed.connect(self._on_tab_state_changed)
+        new_tab.page_words_ready.connect(self._on_tab_page_words)
+        new_tab.lookup_word_requested.connect(self.lookup_in_dictionary)
+        new_tab.rail_state_changed.connect(self._sync_right_rail_state)
+        new_tab.setProperty("base_tab_title", old_title)
+
+        insert_at = match_idx if 0 <= match_idx <= self.tabs.count() else self.tabs.count()
+        self.tabs.insertTab(insert_at, new_tab, old_title)
+        self.tabs.setCurrentIndex(insert_at)
+        self.tabs.setVisible(True)
+        self.empty_lbl.setVisible(False)
+
+        if old_layout in ("continuous", "single", "two_page"):
+            new_tab.set_page_layout_mode(old_layout)
+        if old_fit == "fit_width":
+            new_tab.fit_width()
+        elif old_fit == "fit_page":
+            new_tab.fit_page()
+        elif old_fit == "fit_height":
+            new_tab.fit_height()
+        elif old_fit == "actual_size":
+            new_tab.set_actual_size()
+        elif abs(new_tab.zoom - old_zoom) > 0.01:
+            new_tab.set_zoom(old_zoom)
+        if old_rotation % 360 != 0:
+            new_tab.rotation = old_rotation % 360
+            new_tab._rendered_signatures.clear()
+            for c in new_tab._page_canvases:
+                c.set_rotation_and_zoom(new_tab.rotation, new_tab.zoom)
+        clamped_page = max(0, min(old_page, max(0, new_tab.session.page_count - 1)))
+        new_tab.set_page(clamped_page)
+        self._on_active_tab_changed()
+        self.document_opened.emit(target, new_tab.session.page_count)
+        return True
 
     def _sync_notes_panel(self) -> None:
         if not shiboken6.isValid(self.notes_panel):
@@ -2736,6 +2885,7 @@ class ViewerView(QWidget):
         self.find_input.setPlaceholderText(_tv("viewer.find_placeholder", lang))
         self.dict_panel.retranslate(lang)
         self.notes_panel.retranslate(lang)
+        self.tools_panel.retranslate(lang)
         if self._floating_dict_win is not None and shiboken6.isValid(self._floating_dict_win):
             self._floating_dict_win.setWindowTitle(_tv("dict.floating_title", lang))
         for idx in range(self.tabs.count()):
@@ -2758,6 +2908,7 @@ class ViewerView(QWidget):
             self.find_btn.setIcon(load_svg_icon("search", color=p["icon_color"], size=16))
             self.print_btn.setIcon(load_svg_icon("printer", color=p["icon_color"], size=16))
             self.share_btn.setIcon(load_svg_icon("share", color=p["icon_color"], size=16))
+            self.tools_btn.setIcon(load_svg_icon("edit", color=p["icon_color"], size=16))
             self.zoom_out_btn.setIcon(load_svg_icon("zoom_out", color=p["icon_color"], size=16))
             self.zoom_in_btn.setIcon(load_svg_icon("zoom_in", color=p["icon_color"], size=16))
             self.fit_btn.setIcon(load_svg_icon("fit_width", color=p["icon_color"], size=16))
@@ -2779,6 +2930,7 @@ class ViewerView(QWidget):
             self.thumbs_rail_btn.setIcon(load_svg_icon("thumbs", color=p["icon_color"], size=16))
             self.toc_rail_btn.setIcon(load_svg_icon("toc", color=p["icon_color"], size=16))
             self.ink_rail_btn.setIcon(load_svg_icon("ink", color=p["icon_color"], size=16))
+            self.tools_rail_btn.setIcon(load_svg_icon("edit", color=p["icon_color"], size=16))
             self.notes_rail_btn.setIcon(load_svg_icon("comment", color=p["icon_color"], size=16))
             self.dict_btn.setIcon(load_svg_icon("book", color=p["icon_color"], size=16))
             self.ai_rail_btn.setIcon(load_svg_icon("ai_spark", color=p["icon_color"], size=16))
@@ -2789,6 +2941,7 @@ class ViewerView(QWidget):
             self.page_tag.apply_theme(self._mode)
             self.dict_panel.apply_theme(self._mode)
             self.notes_panel.apply_theme(self._mode)
+            self.tools_panel.apply_theme(self._mode)
             if self._floating_dict_win is not None and shiboken6.isValid(self._floating_dict_win):
                 self._floating_dict_win.apply_theme(self._mode)
 

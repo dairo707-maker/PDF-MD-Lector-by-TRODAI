@@ -497,6 +497,10 @@ class MainWindow(QMainWindow):
         self.viewer_view.active_document_changed.connect(self._on_active_document_changed)
         self.viewer_view.document_opened.connect(self._on_viewer_document_opened)
         self.viewer_view.document_edited.connect(self._schedule_debounced_autosave)
+        self.viewer_view.full_tool_workspace_requested.connect(
+            lambda tid: self.open_tool_workspace(tid, preload_active_doc=True)
+        )
+        self.viewer_view.viewer_tool_executed.connect(self._insights.record_tool_use)
         self.viewer_view.tabs.currentChanged.connect(lambda _idx: self._schedule_debounced_autosave())
 
         # Keyboard shortcuts: Ctrl+O open, Ctrl+K search, F1 shortcuts, F11 fullscreen, Esc exit fullscreen
@@ -866,7 +870,7 @@ class MainWindow(QMainWindow):
         self._ai_panel.setVisible(want)
         self.viewer_view.set_ai_panel_checked(want)
 
-    def open_tool_workspace(self, tool_id: str) -> None:
+    def open_tool_workspace(self, tool_id: str, *, preload_active_doc: bool = False) -> None:
         if tool_id in ("create_visual_invoice", "create_einvoice", "validate_einvoice"):
             self.open_invoice_dialog()
             return
@@ -889,11 +893,18 @@ class MainWindow(QMainWindow):
                 w.hide()
                 w.deleteLater()
 
+        active_pdf: Path | None = None
+        cur_tab = self.viewer_view.current_tab()
+        if isinstance(cur_tab, PdfTabPage) and cur_tab.pdf_path.exists():
+            active_pdf = cur_tab.pdf_path
+
         ws = ToolWorkspace(
             defn,
             lang=self._profile.language,
             mode=self._profile.base_mode,
             show_back=True,
+            active_doc_path=active_pdf,
+            preload_active_doc=preload_active_doc,
             parent=self.tool_host_page,
         )
         ws.back_requested.connect(lambda: self.switch_view(0))

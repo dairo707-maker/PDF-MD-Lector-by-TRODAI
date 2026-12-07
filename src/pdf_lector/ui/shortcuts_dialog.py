@@ -45,6 +45,7 @@ SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("Ctrl + R", "Rotar pagina 90 grados"),
             ("Ctrl + Z", "Deshacer ultima anotacion o nota"),
             ("Ctrl + Shift + N", "Mostrar / ocultar notas sobre el documento"),
+            ("Ctrl + T", "Abrir / cerrar panel contextual de Herramientas PDF"),
             ("F11", "Alternar pantalla completa"),
         ),
     ),
